@@ -1,0 +1,29 @@
+\chapter{Kết luận và hướng phát triển}
+\label{chap:conclusion}
+
+\section{Kết luận}
+
+Báo cáo đã trình bày bài toán phát hiện và chẩn đoán lỗi phát âm ở cấp độ âm vị,
+đồng thời mô tả một hệ thống kết hợp tín hiệu âm thanh với chuỗi phát âm chuẩn.
+Kiến trúc sử dụng backbone Wav2Vec2, bộ mã hóa âm học CNN--BiLSTM, bộ mã hóa
+canonical BiLSTM, cross-attention và mục tiêu CTC. Quy trình thực nghiệm hỗ trợ
+huấn luyện, lựa chọn checkpoint trên tập phát triển và suy luận trên dữ liệu mới.
+
+Trên phép chia ngẫu nhiên gồm 2862 mẫu huấn luyện và 318 mẫu phát triển, giá trị
+thấp nhất của tỷ lệ lỗi token âm vị trung bình theo mẫu là khoảng 4,94\%. Notebook
+suy luận cũng xử lý thành công 856 mẫu không có nhãn và tạo tệp kết quả. Các bằng
+chứng này xác nhận pipeline có thể huấn luyện và vận hành từ đầu đến cuối, nhưng
+chưa đủ để kết luận định lượng về khả năng phát hiện và chẩn đoán lỗi. Báo cáo cần
+bổ sung F1, DER, PER theo corpus, đánh giá theo người nói và các thí nghiệm ablation.
+
+\section{Hướng phát triển}
+
+\begin{itemize}
+  \item Thống nhất code repo và notebook thành một pipeline duy nhất.
+  \item Chia dữ liệu theo người nói và đánh giá trên nhiều seed.
+  \item Thử beam-search decoding và language model phù hợp với chuỗi âm vị.
+  \item So sánh Wav2Vec2 với HuBERT và XLS-R.
+  \item Bổ sung SpecAugment và các phương pháp augmentation âm thanh.
+  \item Thêm auxiliary loss để dự đoán trực tiếp loại lỗi phát âm.
+  \item Xây dựng giao diện cung cấp phản hồi trực quan theo từng âm vị.
+\end{itemize}

@@ -16,9 +16,8 @@ from utils import (
     BLANK_TOKEN_ID,
     SAMPLE_RATE,
     PAD_TOKEN_ID,
-    CTC_LABELS,
+    build_ctc_labels,
     build_feature_extractor,
-    create_decoder,
     get_device,
     load_vocab,
     text_to_tensor,
@@ -55,19 +54,21 @@ class MDDTrainer:
         model_cls = PL
         # pass vocab size into model so final linear layer matches tokenizer/vocab
         vocab_size = len(self.vocab)
-        self.model = model_cls.from_pretrained(args.pretrained_model, vocab_size=vocab_size)
+        self.model = model_cls.from_pretrained(
+            args.pretrained_model,
+            vocab_size=vocab_size,
+            pad_token_id=PAD_TOKEN_ID,
+        )
         self.model.freeze_feature_extractor()
         self.model = self.model.to(self.device)
         self._print_trainable_parameters()
 
         # Build CTC decoder using the same label ordering as the model vocab
-        labels = [None] * len(self.vocab)
-        for tok, idx in self.vocab.items():
-            labels[idx] = tok
-        self.decoder_ctc = build_ctcdecoder(labels=CTC_LABELS)
+        self.ctc_labels = build_ctc_labels(self.vocab)
+        self.decoder_ctc = build_ctcdecoder(labels=self.ctc_labels)
         self.id2token = {idx: tok for tok, idx in self.vocab.items()}
         self.optimizer = torch.optim.AdamW(self.model.parameters(), lr=args.learning_rate)
-        self.ctc_loss = nn.CTCLoss(blank=BLANK_TOKEN_ID)
+        self.ctc_loss = nn.CTCLoss(blank=BLANK_TOKEN_ID, zero_infinity=True)
         self.min_wer = 100.0
 
         os.makedirs(args.checkpoint_dir, exist_ok=True)
@@ -93,27 +94,25 @@ class MDDTrainer:
         self.model.train().to(self.device)
         running_loss = []
         print(f"EPOCH {epoch}:")
-        worderrorrate = []
 
         for batch_idx, data in tqdm(enumerate(self.train_loader), total=len(self.train_loader)):
-            input_values, linguistic, labels, target_lengths, wav_lengths = data
+            input_values, attention_mask, linguistic, labels, target_lengths, wav_lengths = data
 
-            logits = self.model(input_values, linguistic)
+            logits = self.model(input_values, linguistic, attention_mask=attention_mask)
 
             logits = logits.transpose(0, 1)
             logits = F.log_softmax(logits, dim=2)
-            input_lengths = torch.full(
-                (logits.shape[1],),
-                logits.shape[0],
+            input_lengths = self.model._get_feat_extract_output_lengths(wav_lengths).to(
                 dtype=torch.long,
                 device=self.device,
             )
-
+            input_lengths = torch.clamp(input_lengths, max=logits.shape[0])
 
             loss = self.ctc_loss(logits, labels, input_lengths, target_lengths)
 
             running_loss.append(loss.item())
             loss.backward()
+            torch.nn.utils.clip_grad_norm_(self.model.parameters(), max_norm=1.0)
             self.optimizer.step()
             self.optimizer.zero_grad()
 
@@ -169,17 +168,21 @@ class MDDTrainer:
     def _evaluate(self):
         self.model.eval().to(self.device)
         worderrorrate = []
+        open("debug.txt", "w").close()
 
         with torch.no_grad():
             for batch_idx, data in tqdm(enumerate(self.dev_loader), total=len(self.dev_loader)):
-                input_values, linguistic, labels, target_lengths, wav_lengths = data
-                input_lengths = self.model._get_feat_extract_output_lengths(wav_lengths)
+                input_values, attention_mask, linguistic, labels, target_lengths, wav_lengths = data
+                input_lengths = self.model._get_feat_extract_output_lengths(wav_lengths).to(
+                    dtype=torch.long,
+                    device=self.device,
+                )
 
-                logits = self.model(input_values, linguistic)
+                logits = self.model(input_values, linguistic, attention_mask=attention_mask)
                 logits = F.log_softmax(logits, dim=2)
 
                 for b in range(logits.shape[0]):
-                    valid_len = input_lengths[b].item()
+                    valid_len = min(input_lengths[b].item(), logits.shape[1])
                     sample_logits = logits[b, :valid_len, :]
                     hypothesis = self._greedy_decode_tokens(sample_logits)
                     with open("debug.txt", "a") as f:
@@ -201,7 +204,7 @@ class MDDTrainer:
         Each line in the output CSV contains the space-separated token hypothesis for the
         corresponding input audio path.
         """
-        state_dict = torch.load(checkpoint)
+        state_dict = torch.load(checkpoint, map_location=self.device)
         self.model.load_state_dict(state_dict)
         self.model.eval().to(self.device)
         df = pd.read_csv(csv_path)
@@ -212,8 +215,6 @@ class MDDTrainer:
 
         results = []
 
-        # padding id for linguistic embedding (model embedding uses vocab_size as padding idx)
-        pad_id = len(self.vocab)
         with torch.no_grad():
             for i in range(0, len(paths), batch_size):
                 batch_paths = paths[i : i + batch_size]
@@ -239,6 +240,7 @@ class MDDTrainer:
                 # feature extraction
                 inputs = self.feature_extractor(waveforms, sampling_rate=SAMPLE_RATE, padding=True, return_tensors='pt')
                 input_values = inputs.input_values.to(self.device)
+                attention_mask = inputs.attention_mask.to(self.device) if hasattr(inputs, 'attention_mask') else None
                 wav_lengths = torch.tensor(wav_lengths, dtype=torch.long, device=self.device)
 
                 # build canonical token tensor from CSV column and pad to batch max length
@@ -252,17 +254,15 @@ class MDDTrainer:
 
                 # forward
                 with torch.no_grad():
-                    logits = self.model(input_values, canonical)
+                    logits = self.model(input_values, canonical, attention_mask=attention_mask)
                     logits = F.log_softmax(logits, dim=2)
-                    input_lengths = torch.full(
-                        (logits.shape[0],),
-                        logits.shape[1],
+                    input_lengths = self.model._get_feat_extract_output_lengths(wav_lengths).to(
                         dtype=torch.long,
                         device=self.device,
                     )
 
                 for b in range(logits.shape[0]):
-                    valid_len = int(input_lengths[b].item())
+                    valid_len = min(int(input_lengths[b].item()), logits.shape[1])
                     sample_logits = logits[b, :valid_len, :]
                     hypothesis = self._greedy_decode_tokens(sample_logits)
                     results.append(hypothesis)

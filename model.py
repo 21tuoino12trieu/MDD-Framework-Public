@@ -1,124 +1,164 @@
 import torch
 from torch import nn
 from transformers import Wav2Vec2Model, Wav2Vec2PreTrainedModel
-import torch.nn.functional as F
 
-def init_sub_block(
-    input_dim,
-    model_dim,
-    kernel_size=3,
-    stride=2,
-):
-    return nn.Sequential(
-        nn.Conv1d(input_dim, model_dim, kernel_size, stride, padding=1),
-        nn.ReLU(),
-    )
-
-
-def calc_length(
-    lengths, padding=1, kernel_size=3, stride=2, ceil_mode=False, repeat_num=1
-):
-    add_pad: float = (padding * 2) - kernel_size
-    one: float = 1.0
-    for i in range(repeat_num):
-        lengths = torch.div(lengths.to(dtype=torch.float) + add_pad, stride) + one
-        if ceil_mode:
-            lengths = torch.ceil(lengths)
-        else:
-            lengths = torch.floor(lengths)
-    return lengths.to(dtype=torch.int)
 
 class PhoneCNNStack(nn.Module):
-    def __init__(self, hidden_dim):
+    def __init__(self, hidden_dim: int, dropout: float = 0.2):
         super().__init__()
+        self.net = nn.Sequential(
+            nn.Conv1d(hidden_dim, hidden_dim, kernel_size=3, padding=1),
+            nn.BatchNorm1d(hidden_dim),
+            nn.GELU(),
+            nn.Dropout(dropout),
+            nn.Conv1d(hidden_dim, hidden_dim, kernel_size=3, padding=1),
+            nn.BatchNorm1d(hidden_dim),
+            nn.GELU(),
+            nn.Dropout(dropout),
+        )
 
-        self.Conv2d = nn.Conv2d(1, 1, 3, 1, 1)
-        self.reLU = nn.ReLU()
-        self.drop_out = nn.Dropout(p=0.2)
-        self.bn = nn.BatchNorm1d(hidden_dim)
-
-    def forward(self, x):
-        if x.dim() == 3:
-            x = x.unsqueeze(1)
-        x = self.Conv2d(x)
-        x = x.squeeze(1)
-        x = self.bn(x.transpose(1, 2)).transpose(1, 2)
-        x = self.reLU(x)
-        x = self.drop_out(x)
-        return x
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        residual = x
+        x = self.net(x.transpose(1, 2)).transpose(1, 2)
+        return x + residual
 
 
 class PhoneRNNStack(nn.Module):
-    def __init__(self, hidden_dim):
+    def __init__(self, hidden_dim: int, dropout: float = 0.2):
         super().__init__()
-        self.reLU = nn.ReLU()
-        self.drop_out = nn.Dropout(p=0.2)
-        self.bn = nn.BatchNorm1d(hidden_dim)
-        self.bilstm = nn.LSTM(input_size=hidden_dim, hidden_size=hidden_dim//2, bidirectional=True, batch_first=True)
+        self.bilstm = nn.LSTM(
+            input_size=hidden_dim,
+            hidden_size=hidden_dim // 2,
+            bidirectional=True,
+            batch_first=True,
+        )
+        self.norm = nn.LayerNorm(hidden_dim)
+        self.dropout = nn.Dropout(dropout)
 
-    def forward(self, x):
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        residual = x
         x, _ = self.bilstm(x)
-        x = self.bn(x.transpose(1, 2)).transpose(1, 2)
-        x = self.drop_out(x)
+        x = self.norm(x + residual)
+        return self.dropout(x)
 
+
+class PhoneticEncoder(nn.Module):
+    def __init__(self, hidden_dim: int, dropout: float = 0.2):
+        super().__init__()
+        self.cnn = PhoneCNNStack(hidden_dim=hidden_dim, dropout=dropout)
+        self.rnn = PhoneRNNStack(hidden_dim=hidden_dim, dropout=dropout)
+
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        x = self.cnn(x)
+        x = self.rnn(x)
         return x
 
 
-class Phonetic_encoder(nn.Module):
-    def __init__(self, hidden_dim):
+class LinguisticEncoder(nn.Module):
+    def __init__(
+        self,
+        vocab_size: int,
+        hidden_dim: int,
+        pad_token_id: int,
+        embedding_dim: int = 128,
+        dropout: float = 0.2,
+    ):
         super().__init__()
-        self.CNN = PhoneCNNStack(hidden_dim=hidden_dim)
-        self.RNN = PhoneRNNStack(hidden_dim=hidden_dim)
+        self.embedding = nn.Embedding(vocab_size, embedding_dim, padding_idx=pad_token_id)
+        self.bilstm = nn.LSTM(
+            input_size=embedding_dim,
+            hidden_size=hidden_dim // 2,
+            bidirectional=True,
+            batch_first=True,
+        )
+        self.norm = nn.LayerNorm(hidden_dim)
+        self.dropout = nn.Dropout(dropout)
 
-    def forward(self, x):
-        x = self.CNN(x)
-        x = self.RNN(x)
-        return x
-
-
-
-    
-class Linguistic_encoder(nn.Module):
-    def __init__(self):
-        super().__init__()
-
-        self.embedding = nn.Embedding(256, 64)
-        self.fc1 = nn.Linear(128, 2304)
-        self.bilstm = nn.LSTM(input_size=64, hidden_size=64, bidirectional=True, batch_first=True)
-        self.fc3 = nn.Linear(128, 2304)
-
-    def forward(self, x):
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
         if x.dim() == 1:
             x = x.unsqueeze(0)
-        x = x.long()
-        x = self.embedding(x)
-        o, _ = self.bilstm(x)
-        y = self.fc1(o)
-        x = self.fc3(o)
-        return x, y
-    
-class PL(Wav2Vec2PreTrainedModel):
-    def __init__(self, config, hidden_dim=768, vocab_size: int = 123):
-        super().__init__(config)
-        self.wav2vec2 = Wav2Vec2Model(config)
-        self.Phonetic_encoder = Phonetic_encoder(hidden_dim=hidden_dim)
-        self.Linguistic_encoder = Linguistic_encoder()
+        x = self.embedding(x.long())
+        x, _ = self.bilstm(x)
+        x = self.norm(x)
+        return self.dropout(x)
 
-        self.fc1 = nn.Linear(hidden_dim*2, vocab_size, bias=True)
-        self.multihead_attn = nn.MultiheadAttention(hidden_dim, 16, batch_first=True, kdim=2304, vdim=2304)
+
+class PL(Wav2Vec2PreTrainedModel):
+    def __init__(
+        self,
+        config,
+        vocab_size: int,
+        pad_token_id: int = 0,
+        dropout: float = 0.2,
+        num_attention_heads: int = 16,
+    ):
+        super().__init__(config)
+        hidden_dim = config.hidden_size
+        while hidden_dim % num_attention_heads != 0 and num_attention_heads > 1:
+            num_attention_heads //= 2
+
+        self.pad_token_id = pad_token_id
+        self.use_backbone_attention_mask = getattr(config, "feat_extract_norm", "group") == "layer"
+
+        self.wav2vec2 = Wav2Vec2Model(config)
+        self.phonetic_encoder = PhoneticEncoder(hidden_dim=hidden_dim, dropout=dropout)
+        self.linguistic_encoder = LinguisticEncoder(
+            vocab_size=vocab_size,
+            hidden_dim=hidden_dim,
+            pad_token_id=pad_token_id,
+            dropout=dropout,
+        )
+        self.cross_attention = nn.MultiheadAttention(
+            embed_dim=hidden_dim,
+            num_heads=num_attention_heads,
+            dropout=dropout,
+            batch_first=True,
+        )
+        self.fusion = nn.Sequential(
+            nn.LayerNorm(hidden_dim * 2),
+            nn.Dropout(dropout),
+            nn.Linear(hidden_dim * 2, hidden_dim),
+            nn.GELU(),
+            nn.Dropout(dropout),
+        )
+        self.classifier = nn.Linear(hidden_dim, vocab_size)
+
+        self.post_init()
 
     def freeze_feature_extractor(self):
         self.wav2vec2.feature_extractor._freeze_parameters()
 
-    def forward(self, input_values, linguistic):
-        phonetic = self.wav2vec2(input_values, attention_mask=None)[0]
-        phonetic = self.Phonetic_encoder(phonetic)  
-        h_k, h_v = self.Linguistic_encoder(linguistic)
+    def _build_linguistic_padding_mask(self, linguistic: torch.Tensor) -> torch.Tensor:
+        key_padding_mask = linguistic.eq(self.pad_token_id)
+        all_pad_rows = key_padding_mask.all(dim=1)
+        if all_pad_rows.any():
+            key_padding_mask = key_padding_mask.clone()
+            key_padding_mask[all_pad_rows, 0] = False
+        return key_padding_mask
 
-        # KHÔNG CẮT GỌT phonetic theo linguistic nữa!
-        # Để MultiheadAttention tự làm việc: Query=phonetic (T frames), Key=h_k (N frames)
-        attn_output, _ = self.multihead_attn(phonetic, h_k, h_v)
-        
-        before_Linear = torch.cat((attn_output, phonetic), dim=2)
-        output = self.fc1(before_Linear)
-        return output
+    def forward(
+        self,
+        input_values: torch.Tensor,
+        linguistic: torch.Tensor,
+        attention_mask: torch.Tensor = None,
+    ) -> torch.Tensor:
+        backbone_attention_mask = attention_mask if self.use_backbone_attention_mask else None
+        phonetic = self.wav2vec2(
+            input_values,
+            attention_mask=backbone_attention_mask,
+        ).last_hidden_state
+        phonetic = self.phonetic_encoder(phonetic)
+
+        linguistic_states = self.linguistic_encoder(linguistic)
+        key_padding_mask = self._build_linguistic_padding_mask(linguistic)
+        attn_output, _ = self.cross_attention(
+            query=phonetic,
+            key=linguistic_states,
+            value=linguistic_states,
+            key_padding_mask=key_padding_mask,
+            need_weights=False,
+        )
+
+        fused = torch.cat((phonetic, attn_output), dim=-1)
+        fused = self.fusion(fused)
+        return self.classifier(fused)

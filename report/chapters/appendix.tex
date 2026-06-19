@@ -1,0 +1,25 @@
+\chapter{Hướng dẫn chạy chương trình}
+
+\section{Huấn luyện bằng mã nguồn Python}
+
+\begin{lstlisting}[language=bash]
+python main.py \
+  --train_csv data/train.csv \
+  --dev_csv data/dev.csv \
+  --train_wav_dir data/train/wav \
+  --dev_wav_dir data/dev/wav \
+  --vocab_path vocab.json \
+  --checkpoint_dir checkpoint
+\end{lstlisting}
+
+\section{Biên dịch báo cáo}
+
+Báo cáo sử dụng XeLaTeX để hỗ trợ Unicode và tiếng Việt:
+
+\begin{lstlisting}[language=bash]
+cd report
+xelatex main.tex
+bibtex main
+xelatex main.tex
+xelatex main.tex
+\end{lstlisting}

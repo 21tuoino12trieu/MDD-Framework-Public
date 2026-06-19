@@ -1,0 +1,134 @@
+\chapter{Cài đặt và thực nghiệm}
+\label{chap:experiments}
+
+\section{Môi trường thực nghiệm}
+
+Notebook huấn luyện được chạy trên Kaggle với GPU Tesla P100-PCIE 16 GB. Kết quả
+đầu ra lưu trong notebook ghi nhận Python 3.12.13; môi trường được cài PyTorch
+2.4.1 với CUDA 11.8 và Transformers 4.44.2. Do notebook từng gặp lỗi tương thích
+giữa kernel cuDNN cho RNN và kiến trúc tính toán của P100, cuDNN được tắt trong
+thí nghiệm này để LSTM sử dụng đường thực thi khác của PyTorch trên GPU.
+
+\section{Dữ liệu}
+
+\begin{table}[ht]
+  \centering
+  \caption{Thống kê dữ liệu sử dụng trong notebook thực nghiệm}
+  \label{tab:dataset-stats}
+  \begin{tabular}{p{4.2cm}p{8.8cm}}
+    \toprule
+    Thuộc tính & Giá trị \\
+    \midrule
+    Tổng số mẫu có nhãn & 3180 \\
+    Số mẫu huấn luyện & 2862 \\
+    Số mẫu phát triển & 318 \\
+    Số mẫu suy luận không có nhãn & 856 \\
+    Tần số lấy mẫu & 16~kHz \\
+    Kích thước bộ từ vựng & 122 (bao gồm CTC blank) \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+Danh sách 3180 mẫu được xáo trộn bằng seed 42, sau đó 318 mẫu đầu được dùng làm tập
+phát triển và 2862 mẫu còn lại làm tập huấn luyện. Đây là phép chia ngẫu nhiên theo
+mẫu, chưa có bước nhóm theo định danh người nói. Vì vậy, chưa thể khẳng định hai
+tập độc lập theo người nói; đây là một nguy cơ rò rỉ cần được kiểm tra trong các
+thực nghiệm tiếp theo. Bộ từ vựng được xây dựng từ hợp của các token xuất hiện
+trong canonical và transcript của toàn bộ 3180 mẫu, sau đó bổ sung CTC blank ở ID 0.
+
+\section{Cấu hình huấn luyện}
+
+\begin{table}[ht]
+  \centering
+  \caption{Siêu tham số của thí nghiệm Kaggle}
+  \label{tab:hyperparameters}
+  \begin{tabular}{p{4.2cm}p{8.8cm}}
+    \toprule
+    Tham số & Giá trị \\
+    \midrule
+    Pretrained backbone & \url{nguyenvulebinh/wav2vec2-base-vietnamese-250h} \\
+    Batch size & 2 \\
+    Gradient accumulation & 4 bước \\
+    Effective batch size & 8 \\
+    Learning rate & $10^{-5}$ \\
+    Weight decay & 0,01 \\
+    Số epoch & 50 \\
+    Bắt đầu đánh giá & Epoch index 5 \\
+    Dropout & 0,2 \\
+    Gradient clipping & 1,0 \\
+    Optimizer & AdamW \\
+    Loss & CTC Loss \\
+    Tổng số tham số & 106\,697\,722 \\
+    Số tham số được tối ưu & 102\,497\,274 \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+Audio augmentation chỉ được áp dụng cho tập huấn luyện. Xác suất thay đổi gain,
+thêm nhiễu và thay đổi tốc độ lần lượt là 0,40; 0,30 và 0,15. Với phép thay đổi tốc
+độ, hệ số được chọn từ 0,95 hoặc 1,05. Learning rate được warm-up trong 8\% tổng số
+bước cập nhật, sau đó giảm tuyến tính nhưng được chặn dưới ở 5\% learning rate ban
+đầu.
+
+Khi nạp backbone, Transformers phát cảnh báo rằng hai tham số của khối tích chập
+vị trí không được khôi phục trực tiếp từ checkpoint nguồn và được khởi tạo mới.
+Các tham số này vẫn nằm trong mô hình và được tối ưu trong quá trình fine-tuning;
+đây là một chi tiết cần ghi nhận khi tái lập thí nghiệm.
+
+\section{Kết quả huấn luyện và đánh giá trên tập phát triển}
+
+Notebook đặt tên chỉ số là WER, nhưng đơn vị so sánh là token âm vị chứ không phải
+từ. Với mỗi mẫu, khoảng cách Levenshtein giữa transcript và prediction được chia
+cho độ dài transcript; kết quả báo cáo là trung bình số học trên 318 mẫu phát
+triển. Gọi chỉ số này là $\overline{\mathrm{PER}}_{\mathrm{utt}}$, giá trị tốt nhất
+được lưu trong notebook là:
+
+\begin{equation}
+  \overline{\operatorname{PER}}_{\mathrm{utt,best}}
+  = 0{,}049369 \approx 4{,}94\%.
+\end{equation}
+
+Kết quả tốt nhất xuất hiện tại epoch có chỉ số 43 (lần lặp huấn luyện thứ 44 nếu
+đếm từ 1). Ở epoch có chỉ số 49, chỉ số phát triển là 0,050795. Chênh lệch này cho
+thấy việc lưu checkpoint theo tập phát triển đã chọn được trạng thái tốt hơn trạng
+thái ở lần lặp cuối, dù mức chênh lệch tuyệt đối nhỏ.
+
+\begin{table}[ht]
+  \centering
+  \caption{Kết quả được ghi nhận trong notebook huấn luyện}
+  \label{tab:results}
+  \begin{tabular}{p{4.2cm}p{2.6cm}p{2.8cm}p{3.2cm}}
+    \toprule
+    Thời điểm đánh giá & Training loss & \texttt{dev\_wer} & Diễn giải \\
+    \midrule
+    Epoch index 0  & 34,157422 & Chưa đánh giá & Giai đoạn đầu huấn luyện \\
+    Epoch index 43 & 0,320982 & 0,049369 & Checkpoint tốt nhất \\
+    Epoch index 49 & 0,313601 & 0,050795 & Trạng thái cuối quá trình \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+Trong notebook, biến \texttt{best\_wer} lưu giá trị nhỏ nhất của
+\texttt{dev\_wer} qua các epoch đã đánh giá. Khi kết thúc huấn luyện:
+
+\begin{equation}
+  \texttt{best\_wer}=0{,}0493689803.
+\end{equation}
+
+Do đó, \texttt{best\_wer} không phải một chỉ số khác với \texttt{dev\_wer}; nó chỉ
+là giá trị \texttt{dev\_wer} tốt nhất từng quan sát được và được dùng để lựa chọn
+checkpoint. Notebook chưa tính F1, DER hoặc PER cộng gộp trên toàn corpus.
+
+\section{Kế hoạch thực nghiệm bổ sung}
+
+Notebook suy luận đã tải thành công checkpoint, xử lý đủ 856 mẫu và tạo
+\texttt{results.csv} cùng tệp nén để nộp. Do metadata suy luận không chứa
+transcript, notebook không tính được chỉ số chất lượng trên tập này. Vì vậy, số
+4,94\% chỉ thuộc tập phát triển, không phải kết quả trên tập kiểm thử riêng.
+
+Để kết luận có sức thuyết phục hơn, báo cáo cuối nên bổ sung ít nhất ba nhóm thực
+nghiệm: so sánh phiên bản cũ và mới; loại bỏ cross-attention để đánh giá đóng góp
+của canonical; và so sánh có/không có audio augmentation. Mỗi thí nghiệm cần giữ
+nguyên cách chia dữ liệu, seed và tiêu chí chọn checkpoint. F1, PER theo cách cộng
+gộp toàn corpus và DER cũng cần được tính bằng \texttt{evaluate.py} trên một tập có
+đủ canonical, transcript và prediction.

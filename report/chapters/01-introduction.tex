@@ -1,0 +1,93 @@
+\chapter{Tổng quan bài toán}
+\label{chap:introduction}
+
+\section{Bối cảnh và lý do chọn đề tài}
+
+Khả năng phát âm có ảnh hưởng trực tiếp đến mức độ dễ hiểu của lời nói trong quá
+trình học ngoại ngữ. Tuy nhiên, việc đánh giá phát âm theo phương pháp truyền thống
+phụ thuộc vào chuyên gia hoặc giáo viên, tốn thời gian và khó cung cấp phản hồi tức
+thời cho số lượng lớn người học. Vì vậy, các hệ thống đánh giá và hỗ trợ luyện phát
+âm tự động ngày càng nhận được sự quan tâm.
+
+Nhận dạng tiếng nói tự động chủ yếu trả lời câu hỏi ``người nói đã nói nội dung
+gì''. Trong khi đó, bài toán phát hiện và chẩn đoán lỗi phát âm cần trả lời chi tiết
+hơn: âm vị nào được phát âm đúng, âm vị nào bị thay thế, bị bỏ qua hoặc được chèn
+thêm. Đây chính là mục tiêu của bài toán MDD.
+
+\section{Phát biểu bài toán}
+
+Với mỗi mẫu dữ liệu, hệ thống nhận:
+
+\begin{itemize}
+  \item tín hiệu âm thanh của người học;
+  \item chuỗi âm vị chuẩn cần phát âm, ký hiệu là \textit{canonical};
+  \item trong giai đoạn huấn luyện, chuỗi âm vị thực tế đã được gán nhãn, ký hiệu
+        là \textit{transcript}.
+\end{itemize}
+
+Mô hình cần ước lượng chuỗi âm vị thực tế từ tín hiệu âm thanh, với chuỗi canonical
+đóng vai trò thông tin điều kiện. Trong bước đánh giá, ba chuỗi canonical,
+transcript và prediction được căn chỉnh để xác định bốn trường hợp: phát âm đúng
+(\textit{correct}), thay thế (\textit{substitution}), xóa
+(\textit{deletion}) và chèn (\textit{insertion}) âm vị.
+
+\begin{table}[ht]
+  \centering
+  \caption{Ví dụ đầu vào và đầu ra của bài toán}
+  \label{tab:mdd-example}
+  \begin{tabular}{ll}
+    \toprule
+    Thành phần & Chuỗi âm vị minh họa \\
+    \midrule
+    Canonical & \texttt{dh ah k ae t} \\
+    Transcript & \texttt{d ah k eh t} \\
+    Prediction & \texttt{d ah k eh t} \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+Ví dụ ký hiệu ở Bảng~\ref{tab:mdd-example} dùng để minh họa nguyên lý, không phải
+một mẫu trích trực tiếp từ bộ dữ liệu thực nghiệm. Trong ví dụ này, hệ thống cần
+nhận ra hai lỗi thay thế: \texttt{dh} thành \texttt{d} và \texttt{ae} thành
+\texttt{eh}.
+
+\section{Mục tiêu của đề tài}
+
+Đề tài hướng tới các mục tiêu sau:
+
+\begin{enumerate}
+  \item Xây dựng quy trình đọc, tiền xử lý và tổ chức dữ liệu âm thanh--âm vị.
+  \item Xây dựng mô hình kết hợp đặc trưng âm thanh với chuỗi phát âm chuẩn.
+  \item Huấn luyện mô hình dự đoán chuỗi âm vị bằng hàm mất mát CTC.
+  \item Đánh giá khả năng nhận dạng âm vị, phát hiện lỗi và chẩn đoán lỗi.
+  \item Phân tích hạn chế và đề xuất các hướng cải tiến mô hình.
+\end{enumerate}
+
+\section{Phạm vi đề tài}
+
+Đề tài tập trung vào nhận dạng chuỗi âm vị và suy ra lỗi phát âm trên dữ liệu đã có
+chuỗi canonical. Hệ thống sử dụng mô hình tiếng nói tiền huấn luyện và chưa hướng
+tới xây dựng một ứng dụng người dùng hoàn chỉnh. Chất lượng nhận dạng chuỗi được
+đánh giá bằng tỷ lệ lỗi token âm vị; khả năng phát hiện và chẩn đoán lỗi được mô tả
+thông qua F1 và DER. Các khía cạnh siêu đoạn tính như ngữ điệu, nhịp điệu, trọng âm
+và mức độ tự nhiên của lời nói nằm ngoài phạm vi của phiên bản hiện tại.
+
+\section{Đóng góp chính}
+
+\begin{itemize}
+  \item Thiết kế kiến trúc hai nhánh để biểu diễn tín hiệu âm thanh và chuỗi
+        canonical.
+  \item Sử dụng cross-attention để tích hợp biểu diễn chuỗi âm vị chuẩn vào biểu
+        diễn âm học.
+  \item Xây dựng quy trình huấn luyện, suy luận, lưu checkpoint và đánh giá đầu ra
+        ở cấp độ âm vị.
+  \item Triển khai notebook độc lập phục vụ huấn luyện và suy luận trên Kaggle.
+\end{itemize}
+
+\section{Cấu trúc báo cáo}
+
+Phần còn lại của báo cáo được tổ chức như sau. Chương~\ref{chap:background} trình
+bày cơ sở lý thuyết. Chương~\ref{chap:design} mô tả thiết kế hệ thống và kiến trúc
+mô hình. Chương~\ref{chap:experiments} trình bày thiết lập thực nghiệm và kết quả.
+Chương~\ref{chap:discussion} phân tích ưu điểm, hạn chế. Cuối cùng,
+Chương~\ref{chap:conclusion} tổng kết và đề xuất hướng phát triển.

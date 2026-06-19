@@ -1,0 +1,25 @@
+\chapter*{Tóm tắt}
+\addcontentsline{toc}{chapter}{Tóm tắt}
+
+Phát hiện và chẩn đoán lỗi phát âm (\textit{Mispronunciation Detection and
+Diagnosis} -- MDD) là một thành phần quan trọng trong các hệ thống hỗ trợ học phát
+âm. Khác với nhận dạng tiếng nói thông thường, hệ thống MDD không chỉ nhận biết nội
+dung người học đã phát âm mà còn cần xác định sự sai khác ở cấp độ âm vị so với
+chuỗi phát âm chuẩn.
+
+Báo cáo trình bày một hệ thống MDD sử dụng mô hình tiếng nói tiền huấn luyện
+Wav2Vec2 kết hợp với bộ mã hóa âm học CNN--BiLSTM, bộ mã hóa chuỗi âm vị chuẩn
+BiLSTM và cơ chế cross-attention. Đặc trưng âm thanh đóng vai trò truy vấn, trong
+khi biểu diễn của chuỗi âm vị chuẩn đóng vai trò khóa và giá trị. Hai nguồn thông
+tin được hợp nhất để dự đoán chuỗi âm vị thực tế bằng hàm mất mát Connectionist
+Temporal Classification (CTC).
+
+Hệ thống được thiết kế để đánh giá thông qua tỷ lệ lỗi âm vị, F1 phát hiện lỗi và
+DER chẩn đoán lỗi. Trong notebook thực nghiệm, tỷ lệ lỗi token âm vị trung bình
+theo mẫu thấp nhất trên tập phát triển đạt khoảng 0,0494. Kết quả F1 và DER chưa
+được tính cho checkpoint tốt nhất. Báo cáo đồng thời phân tích các hạn chế hiện tại
+và đề xuất hướng phát triển nhằm cải thiện độ chính xác cũng như khả năng triển
+khai thực tế.
+
+\noindent\textbf{Từ khóa:} MDD, phát hiện lỗi phát âm, Wav2Vec2, cross-attention,
+CTC, nhận dạng âm vị.

@@ -1,0 +1,49 @@
+\chapter{Đánh giá và thảo luận}
+\label{chap:discussion}
+
+\section{Ý nghĩa của kết quả}
+
+Tỷ lệ lỗi token âm vị trung bình theo mẫu khoảng 4,94\% cho thấy prediction nhìn
+chung gần transcript trên phép chia phát triển hiện tại. Tuy nhiên, chỉ số này chưa
+trực tiếp chứng minh khả năng phát hiện lỗi phát âm. Dữ liệu thường chứa nhiều vị
+trí phát âm đúng hơn vị trí sai; vì vậy, mô hình có thể đạt tỷ lệ lỗi chuỗi thấp
+nhưng vẫn bỏ sót các lỗi phát âm hiếm. Kết luận về MDD cần dựa thêm trên F1, DER,
+phân bố lỗi theo loại và kết quả trên tập độc lập theo người nói.
+
+\section{Vai trò của các thành phần}
+
+Về mặt thiết kế, Wav2Vec2 cung cấp biểu diễn tiếng nói tiền huấn luyện; CNN tổng hợp
+thông tin cục bộ; BiLSTM mô hình hóa ngữ cảnh hai chiều; cross-attention điều kiện
+hóa biểu diễn âm học bằng chuỗi canonical; CTC cho phép tối ưu mà không cần nhãn
+căn chỉnh ở cấp frame. Các vai trò này phù hợp với bài toán đặt ra. Tuy nhiên, do
+chưa có thí nghiệm ablation, kết quả hiện tại chưa đủ để định lượng đóng góp riêng
+của CNN, BiLSTM, cross-attention hoặc augmentation.
+
+\section{Hạn chế}
+
+\begin{itemize}
+  \item Decoder hiện tại là greedy decoding; đối tượng decoder beam search được tạo
+        trong mã Python nhưng chưa được dùng trong evaluation hoặc inference.
+  \item Việc chia dữ liệu ngẫu nhiên theo mẫu có nguy cơ để cùng người nói xuất
+        hiện ở cả tập huấn luyện và tập phát triển.
+  \item Các frame audio được padding vẫn đi qua CNN và BiLSTM; do đó chúng có thể
+        ảnh hưởng đến thống kê BatchNorm và trạng thái tuần tự, dù CTC chỉ sử dụng
+        độ dài đầu ra hợp lệ khi tính loss.
+  \item Mã Python và notebook Kaggle dùng lớp bao mô hình và định dạng checkpoint
+        khác nhau, nên checkpoint không thể được trao đổi trực tiếp nếu không có
+        bước chuyển đổi.
+  \item Chưa có kiểm thử tự động và chưa pin đầy đủ phiên bản dependency.
+  \item Chưa có kết quả F1 và DER từ checkpoint tốt nhất, cũng chưa có phân tích
+        theo từng loại lỗi và từng nhóm âm vị.
+\end{itemize}
+
+\section{Các yếu tố đe dọa tính hợp lệ}
+
+Kết quả trên tập phát triển có thể chịu ảnh hưởng bởi cách chia dữ liệu, seed và
+việc lựa chọn checkpoint. Nếu tập phát triển có cùng người nói hoặc cùng điều kiện
+thu âm với tập huấn luyện, chỉ số có thể đánh giá lạc quan hơn khả năng tổng quát
+trên người nói mới. Bộ từ vựng cũng được xây dựng trước khi chia dữ liệu; điều này
+không làm lộ nhãn theo từng mẫu nhưng sử dụng thông tin về tập hợp token của tập
+phát triển. Ngoài ra, một lần chạy duy nhất chưa phản ánh độ biến thiên do khởi tạo,
+thứ tự mini-batch và augmentation ngẫu nhiên. Các thí nghiệm cuối nên dùng phép
+chia theo người nói và nhiều seed nếu tài nguyên cho phép.

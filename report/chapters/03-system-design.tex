@@ -1,0 +1,138 @@
+\chapter{Phân tích và thiết kế hệ thống}
+\label{chap:design}
+
+\section{Kiến trúc tổng thể}
+
+\begin{figure}[ht]
+  \centering
+  \resizebox{\textwidth}{!}{%
+  \begin{tikzpicture}[
+    node distance=0.55cm and 0.65cm,
+    block/.style={draw, rounded corners, align=center, minimum height=0.9cm,
+                  minimum width=2.1cm, fill=blue!6},
+    arrow/.style={-{Latex[length=2mm]}, thick}
+  ]
+    \node[block] (audio) {Audio};
+    \node[block, right=of audio] (w2v) {Wav2Vec2};
+    \node[block, right=of w2v] (cnn) {CNN};
+    \node[block, right=of cnn] (prnn) {BiLSTM};
+
+    \node[block, below=1.35cm of audio] (canonical) {Canonical};
+    \node[block, right=of canonical] (emb) {Embedding};
+    \node[block, right=of emb] (lrnn) {BiLSTM};
+
+    \node[block, right=1cm of prnn, yshift=-0.68cm] (attn) {Cross-\\Attention};
+    \node[block, right=of attn] (fusion) {Fusion};
+    \node[block, right=of fusion] (output) {Classifier\\+ giải mã};
+
+    \draw[arrow] (audio) -- (w2v);
+    \draw[arrow] (w2v) -- (cnn);
+    \draw[arrow] (cnn) -- (prnn);
+    \draw[arrow] (canonical) -- (emb);
+    \draw[arrow] (emb) -- (lrnn);
+    \draw[arrow] (prnn) -- (attn);
+    \draw[arrow] (lrnn) -- (attn);
+    \draw[arrow] (prnn) to[bend left=18] (fusion);
+    \draw[arrow] (attn) -- (fusion);
+    \draw[arrow] (fusion) -- (output);
+  \end{tikzpicture}
+  }
+  \caption{Kiến trúc tổng thể của mô hình MDD}
+  \label{fig:architecture}
+\end{figure}
+
+Hình~\ref{fig:architecture} mô tả hai luồng xử lý. Nhánh trên mã hóa audio thành đặc
+trưng âm học; nhánh dưới mã hóa chuỗi canonical. Cross-attention tạo biểu diễn
+canonical có điều kiện theo từng bước thời gian âm học. Biểu diễn này được ghép với
+đặc trưng âm học ban đầu, sau đó khối fusion và classifier tạo logit trên bộ từ
+vựng âm vị.
+
+\section{Tiền xử lý dữ liệu}
+
+Module \texttt{dataset.py} đọc metadata từ CSV, hỗ trợ một số tên cột viết hoa hoặc
+viết thường. Audio được nạp bằng Librosa và lấy mẫu lại ở 16~kHz. Sau đó,
+feature extractor thực hiện chuẩn hóa waveform theo cấu hình của Wav2Vec2.
+Canonical và transcript được tách theo khoảng trắng rồi ánh xạ sang token ID.
+
+Trong mỗi mini-batch, waveform, canonical và transcript được padding đến độ dài lớn
+nhất tương ứng. Hệ thống đồng thời lưu độ dài audio và độ dài nhãn thật để CTC bỏ
+qua vùng padding. Mask được tạo cho audio; việc truyền mask này vào backbone phụ
+thuộc cấu hình chuẩn hóa đặc trưng của mô hình tiền huấn luyện. Một padding mask
+riêng luôn được dùng trong cross-attention để bỏ qua các vị trí đệm của canonical.
+
+\section{Bộ mã hóa âm học}
+
+Wav2Vec2 biến waveform thành tensor có kích thước $B\times T\times H$, trong đó
+$B$ là batch size, $T$ là số frame sau downsampling và $H$ là hidden dimension.
+Đặc trưng này tiếp tục đi qua CNN stack và BiLSTM. Mỗi khối có một kết nối phần dư:
+CNN cộng đầu ra tích chập với đặc trưng đầu vào, còn BiLSTM cộng đầu ra tuần tự với
+đầu vào trước khi Layer Normalization và Dropout.
+
+\section{Bộ mã hóa chuỗi canonical}
+
+Mỗi token canonical được ánh xạ thành vector embedding 128 chiều. BiLSTM biến chuỗi
+embedding thành biểu diễn có cùng hidden dimension với nhánh âm học. Các vị trí
+padding được loại khỏi phép attention thông qua \texttt{key\_padding\_mask}.
+
+\section{Cross-attention và hợp nhất đặc trưng}
+
+Cross-attention sử dụng đặc trưng âm học làm query và biểu diễn canonical làm key,
+value. Kết quả attention được ghép với đặc trưng âm học theo chiều cuối:
+
+\begin{equation}
+  H_{\mathrm{fused}} =
+  \left[H_{\mathrm{audio}};\operatorname{CrossAttn}
+  (H_{\mathrm{audio}},H_{\mathrm{canonical}})\right].
+\end{equation}
+
+Vector ghép được Layer Normalization, Dropout, chiếu tuyến tính về hidden dimension,
+qua GELU và Dropout, rồi đưa vào classifier để tạo logit cho từng token âm vị tại
+mỗi bước thời gian.
+
+\section{Quy trình huấn luyện}
+
+Sau forward pass, logit được chuyển thành log-probability bằng log-softmax. Độ dài
+đầu ra hợp lệ được tính theo chuỗi convolution của feature extractor Wav2Vec2. Hàm
+mất mát CTC được dùng làm mục tiêu; optimizer AdamW cập nhật tham số và chuẩn
+Euclid của gradient được cắt ở ngưỡng 1,0. Trong notebook thực nghiệm, gradient
+được tích lũy qua bốn mini-batch và learning rate được điều chỉnh bằng lịch warm-up
+kết hợp suy giảm tuyến tính. Từ epoch cấu hình trước, mô hình được đánh giá trên
+tập phát triển và checkpoint có tỷ lệ lỗi token âm vị trung bình thấp nhất được lưu.
+
+\section{Quy trình suy luận}
+
+Trong giai đoạn suy luận, mô hình nhận audio và canonical tương tự quá trình huấn
+luyện. Greedy decoder chọn token có logit lớn nhất tại mỗi bước thời gian, gộp các
+token lặp liên tiếp và loại bỏ CTC blank. Notebook suy luận giữ thêm trường
+\texttt{id} và ghi chuỗi âm vị vào cột \texttt{predict} của file CSV.
+
+\section{Tổ chức mã nguồn}
+
+Project hiện có hai cách đóng gói cùng một ý tưởng kiến trúc. Mã nguồn Python định
+nghĩa lớp \texttt{PL} kế thừa \texttt{Wav2Vec2PreTrainedModel}, trong khi notebook
+Kaggle định nghĩa lớp \texttt{MDDModel} kế thừa trực tiếp \texttt{nn.Module} và nạp
+backbone qua \texttt{AutoModel}. Các khối CNN, BiLSTM, cross-attention, fusion và
+classifier có cấu trúc tương ứng, nhưng tên khóa trong \texttt{state\_dict} và định
+dạng checkpoint khác nhau. Các số liệu thực nghiệm trong báo cáo được lấy từ
+notebook Kaggle, là phiên bản đã được chạy và lưu kết quả đầu ra. Tệp
+\texttt{vocab.json} đi kèm mã nguồn Python cũng không phải bộ từ vựng 122 token
+được sinh và lưu cùng checkpoint Kaggle; hai bộ từ vựng này không nên được dùng
+thay thế cho nhau.
+
+\begin{table}[ht]
+  \centering
+  \caption{Vai trò các module chính}
+  \begin{tabular}{p{3.0cm}p{10.0cm}}
+    \toprule
+    Module & Vai trò \\
+    \midrule
+    \texttt{main.py} & Khai báo tham số dòng lệnh và khởi động training. \\
+    \texttt{dataset.py} & Đọc audio, token hóa và đóng gói mini-batch. \\
+    \texttt{model.py} & Định nghĩa kiến trúc mô hình hiện tại. \\
+    \texttt{old\_model.py} & Lưu phiên bản kiến trúc trước đó để tham khảo; chưa có kết quả baseline được ghi nhận trong notebook hiện tại. \\
+    \texttt{trainer.py} & Huấn luyện, validation, checkpoint và inference. \\
+    \texttt{evaluate.py} & Tính F1, PER và DER. \\
+    \texttt{utils.py} & Xử lý vocab, feature extractor và các hằng số. \\
+    \bottomrule
+  \end{tabular}
+\end{table}

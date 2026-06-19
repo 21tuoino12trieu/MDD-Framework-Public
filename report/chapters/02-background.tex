@@ -1,0 +1,94 @@
+\chapter{Cơ sở lý thuyết}
+\label{chap:background}
+
+\section{Tín hiệu tiếng nói và âm vị}
+
+Tín hiệu tiếng nói số có thể được biểu diễn dưới dạng chuỗi mẫu biên độ theo thời
+gian. Trong hệ thống, audio được nạp và lấy mẫu lại ở tần số 16~kHz. Âm vị là
+đơn vị âm thanh có chức năng khu biệt nghĩa trong một ngôn ngữ. So với văn bản
+chính tả, chuỗi âm vị mô tả trực tiếp hơn cấu trúc phát âm mà hệ thống cần nhận dạng
+và đối chiếu.
+
+\section{Mạng nơ-ron tích chập}
+
+CNN khai thác các mẫu cục bộ thông qua phép tích chập. Với dữ liệu tuần tự, Conv1D
+có thể tổng hợp thông tin trong một lân cận thời gian ngắn của chuỗi đặc trưng.
+Khối CNN trong mô hình gồm hai lớp Conv1D có kích thước nhân tích chập bằng 3, xen
+kẽ Batch Normalization, GELU và Dropout, sau đó cộng phần dư với đầu vào. Kết nối
+phần dư tạo một đường truyền trực tiếp cho đặc trưng và gradient qua khối biến đổi.
+
+\section{LSTM hai chiều}
+
+LSTM được thiết kế để mô hình hóa phụ thuộc dài hạn trong chuỗi~\cite{hochreiter1997lstm}.
+BiLSTM xử lý chuỗi theo cả chiều tiến và chiều lùi, nhờ đó biểu diễn tại một thời
+điểm có thể sử dụng ngữ cảnh trước và sau. Hệ thống sử dụng BiLSTM trong cả nhánh
+âm học và nhánh mã hóa canonical.
+
+\section{Mô hình Wav2Vec2}
+
+Wav2Vec2 là mô hình biểu diễn tiếng nói tự giám sát, có thể học từ lượng lớn audio
+không gán nhãn và được fine-tune cho các tác vụ hạ nguồn~\cite{baevski2020wav2vec}.
+Trong hệ thống này, Wav2Vec2 nhận waveform và sinh chuỗi vector đặc trưng theo thời
+gian. Chỉ khối trích xuất đặc trưng tích chập ở đầu backbone được đóng băng; các
+tham số còn lại của backbone vẫn được tối ưu trong quá trình fine-tuning. Lựa chọn
+này làm giảm số tham số phải cập nhật ở phần xử lý waveform mức thấp, đồng thời vẫn
+cho phép các tầng ngữ cảnh thích nghi với tác vụ.
+
+\section{Cơ chế attention và cross-attention}
+
+Scaled dot-product attention được mô tả bởi~\cite{vaswani2017attention}:
+
+\begin{equation}
+  \operatorname{Attention}(Q,K,V)
+  = \operatorname{softmax}\left(\frac{QK^\top}{\sqrt{d_k}}\right)V.
+\end{equation}
+
+Trong self-attention, $Q$, $K$ và $V$ đến từ cùng một nguồn. Với cross-attention,
+truy vấn và cặp khóa--giá trị đến từ hai chuỗi biểu diễn khác nhau. Trong mô hình
+được triển khai, đặc trưng âm học là $Q$, còn biểu diễn canonical là $K$ và $V$.
+Do đó, biểu diễn tại mỗi bước thời gian âm học được tổng hợp có trọng số từ toàn bộ
+chuỗi canonical. Cơ chế này cung cấp thông tin điều kiện theo nội dung cần phát âm,
+nhưng không tự bảo đảm một phép căn chỉnh đơn điệu giữa frame và âm vị.
+
+\section{Connectionist Temporal Classification}
+
+CTC được sử dụng cho bài toán gán nhãn chuỗi khi không có căn chỉnh ở cấp
+frame~\cite{graves2006ctc}. Phương pháp giả định thứ tự nhãn được bảo toàn và số
+bước thời gian đầu ra đủ lớn để biểu diễn chuỗi đích. Không gian đầu ra được bổ
+sung token blank. Một đường căn chỉnh được rút gọn bằng cách gộp các nhãn lặp liên
+tiếp rồi loại bỏ blank. Xác suất của chuỗi đích là tổng xác suất của các đường căn
+chỉnh có cùng kết quả rút gọn.
+
+\section{Các chỉ số đánh giá}
+
+Tỷ lệ lỗi âm vị (PER) được tính dựa trên số phép thay thế $S$, xóa $D$, chèn $I$
+và số âm vị trong chuỗi tham chiếu $N$:
+
+\begin{equation}
+  \operatorname{PER} = \frac{S+D+I}{N}.
+\end{equation}
+
+Trong mã đánh giá của project, lỗi phát âm được xác định bằng cách căn chỉnh từng
+cặp giữa canonical, transcript và prediction. Các đại lượng \textit{true
+rejection} (TR), \textit{false rejection} (FR) và \textit{false acceptance} (FA)
+được dùng để tính:
+
+\begin{equation}
+  P=\frac{TR}{TR+FR}, \qquad
+  R=\frac{TR}{TR+FA}, \qquad
+  F1=\frac{2PR}{P+R}.
+\end{equation}
+
+Gọi DE là số trường hợp hệ thống phát hiện có lỗi nhưng dự đoán sai âm vị thay thế,
+chèn hoặc xóa. DER trong project được tính bởi:
+
+\begin{equation}
+  \operatorname{DER}=\frac{DE}{TR}.
+\end{equation}
+
+PER đo sai khác giữa transcript và prediction; F1 đo khả năng phân biệt phát âm
+đúng--sai theo quy tắc chấm của project; DER đo tỷ lệ chẩn đoán sai trong số lỗi đã
+được hệ thống phát hiện. Trong notebook huấn luyện, hàm mang tên
+\texttt{simple\_wer} thực hiện khoảng cách chỉnh sửa trên token âm vị rồi lấy trung
+bình theo từng mẫu. Vì vậy, về bản chất chỉ số này gần với PER trung bình theo câu
+hơn là WER trên chuỗi từ.
