@@ -269,13 +269,3 @@ python evaluate.py ground_truth.csv results.csv
 
 Chỉ có `results.csv` từ private test thì không đủ để tính các chỉ số vì không có
 nhãn `transcript`.
-
-## 5. Lưu ý
-
-- Notebook training và inference phải dùng cùng checkpoint và vocabulary.
-- Không sử dụng `vocab.json` ở thư mục gốc thay cho `vocab_mdd2025.json` của
-  checkpoint Kaggle.
-- Hai notebook dùng class `MDDModel` độc lập; checkpoint này không được tải trực
-  tiếp bằng class `PL` trong `model.py` nếu chưa chuyển đổi tên khóa.
-- Dữ liệu train/dev hiện được chia ngẫu nhiên theo mẫu, chưa chia theo người nói.
-- Không commit dataset, audio hoặc checkpoint lớn vào GitHub.
